@@ -1,0 +1,17 @@
+services:
+  api:
+    networks:
+      - default
+      - jin-private
+
+volumes:
+  ban_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /mnt/ban-data/ban
+
+networks:
+  jin-private:
+    external: true
