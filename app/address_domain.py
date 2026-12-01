@@ -7,8 +7,13 @@ from typing import Any, Dict, Optional
 from score_address_pair_v3 import parse_address, safe_ratio, safe_token_set
 
 
-_ACTIVITY_ZONE = re.compile(
-    r"^(?:z\s*a|zoneactivite|zone d activites?)\s+"
+_ZONE_PREFIXES = {
+    "zac": r"z\s*a\s*c|zoneamenagement",
+    "zi": r"z\s*i|zoneindustrielle",
+    "za": r"z\s*a|zoneactivite|zone d activites?",
+}
+_ZONE = re.compile(
+    r"^(?:" + "|".join(f"(?P<{kind}>{pattern})" for kind, pattern in _ZONE_PREFIXES.items()) + r")\s+"
     r"(?P<name>[a-z0-9]+(?:\s+(?!(?:batiment|n°|numero)\b)[a-z0-9]+)*?)"
     r"(?:\s+batiment\s+(?P<building>[a-z0-9]+))?"
     r"(?:\s+(?:n°|numero)\s*(?P<units>\d+(?:(?:\s+et\s+|\s+)\d+)*))?$"
@@ -35,6 +40,7 @@ class CanonicalAddress:
     longitude: Optional[float] = None
     latitude: Optional[float] = None
     activity_zone: str = ""
+    zone_type: str = ""
     zone_building: str = ""
     zone_units: str = ""
 
@@ -58,7 +64,7 @@ class CanonicalAddress:
     @property
     def address_key(self) -> str:
         if self.activity_zone:
-            return f"za|{self.activity_zone}|{self.zone_building}|{self.zone_units}|{self.locality_key}"
+            return f"{self.zone_type}|{self.activity_zone}|{self.zone_building}|{self.zone_units}|{self.locality_key}"
         return f"{self.house_key}|{self.street_key}|{self.locality_key}"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -161,9 +167,10 @@ class AddressResolver:
         )
         if address.postcode and not address.street_type:
             prefix = address.normalized.partition(f" {address.postcode}")[0]
-            zone = _ACTIVITY_ZONE.fullmatch(prefix)
+            zone = _ZONE.fullmatch(prefix)
             if zone and re.search(r"[a-z]", zone["name"]):
                 address.activity_zone = zone["name"]
+                address.zone_type = next(kind for kind in _ZONE_PREFIXES if zone[kind])
                 address.zone_building = zone["building"] or ""
                 units = {int(unit) for unit in re.findall(r"\d+", zone["units"] or "")}
                 address.zone_units = ", ".join(str(unit) for unit in sorted(units))
@@ -365,6 +372,7 @@ class AddressComparator:
         )
 
         zone_fields = {
+            "zone_type": self._simple(a.zone_type, b.zone_type),
             "activity_zone": self._simple(a.activity_zone, b.activity_zone),
             "zone_building": self._simple(a.zone_building, b.zone_building),
             "zone_units": self._simple(a.zone_units, b.zone_units),

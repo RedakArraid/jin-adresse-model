@@ -67,6 +67,31 @@ class MatcherTests(unittest.TestCase):
         self.assertEqual(geocoder.resolve_locality.call_count, 2)
         geocoder.lookup.assert_not_called()
 
+    def test_zone_abbreviations_and_complements_match_equally_for_za_zac_and_zi(self):
+        for short, long, zone_type in (
+            ("Z.A.", "Zone d'activités", "za"),
+            ("Z.A.C.", "Zone d'aménagement concerté", "zac"),
+            ("Z.I.", "Zone industrielle", "zi"),
+        ):
+            base = f"{short} Lanzelai 64310 Ascain"
+            detailed = f"{long} Lanzelai - Bâtiment A - n°4 et 3 64310 Ascain"
+            for left, right in ((base, detailed), (detailed, base)):
+                with self.subTest(zone_type=zone_type, left=left):
+                    result = self.score(left, right)
+                    self.assertEqual(result["decision"], "MEME_ADRESSE")
+                    self.assertEqual(result["canonical_A"]["zone_type"], zone_type)
+                    self.assertEqual(result["canonical_B"]["zone_type"], zone_type)
+                    self.assertEqual(result["field_evidence"]["zone_type"]["status"], "EXACT")
+                    self.assertEqual(result["confidence_score"], 99.0)
+            conflict = self.score(detailed, detailed.replace("Bâtiment A", "Bâtiment B"))
+            self.assertEqual(conflict["decision"], "DIFFERENTE")
+            self.assertEqual(conflict["decision_reason"], "CONFLIT_BATIMENT")
+
+    def test_different_explicit_zone_types_do_not_match_over_a_shared_name(self):
+        result = self.score("Z.A.C. Lanzelai 64310 Ascain", "Z.I. Lanzelai 64310 Ascain")
+        self.assertEqual(result["decision"], "DIFFERENTE")
+        self.assertEqual(result["decision_reason"], "CONFLIT_TYPE_ZONE")
+
     def test_saint_canadet(self):
         r = self.score(
             "370 RTE DE ST CANADET 13100 AIX EN PROVENCE",

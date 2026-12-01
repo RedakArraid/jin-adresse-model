@@ -62,6 +62,7 @@ class DecisionEngine:
         if zone and zone["activity_zone"].status in {"EXACT", "CONFLICT"}:
             if evidence.postcode.status == "EXACT" and evidence.city.status in {"EXACT", "NORMALIZED_EXACT"}:
                 for field, reason in (
+                    ("zone_type", "CONFLIT_TYPE_ZONE"),
                     ("activity_zone", "CONFLIT_ZONE_ACTIVITE"),
                     ("zone_building", "CONFLIT_BATIMENT"),
                     ("zone_units", "CONFLIT_NUMEROS_LOCAUX"),
