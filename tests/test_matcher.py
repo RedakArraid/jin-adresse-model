@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
@@ -18,6 +19,53 @@ class MatcherTests(unittest.TestCase):
 
     def score(self, a, b):
         return self.matcher.score(a, b, use_ban=False)
+
+    def test_activity_zone_matches_when_one_address_adds_building_and_units(self):
+        simple = "Z.A. LANZELAI 64310 ASCAIN"
+        detailed = "ZA Lanzelai - BAT A - N°3 et 4 64310 ASCAIN"
+        for left, right in ((simple, detailed), (detailed, simple)):
+            with self.subTest(left=left):
+                result = self.score(left, right)
+                self.assertEqual(result["decision"], "MEME_ADRESSE")
+                self.assertEqual(result["decision_reason"], "ZONE_ACTIVITE_COMPATIBLE")
+                self.assertGreaterEqual(result["confidence_score"], 95)
+                self.assertEqual(result["field_evidence"]["activity_zone"]["status"], "EXACT")
+                self.assertEqual(result["field_evidence"]["zone_building"]["status"], "UNKNOWN")
+                self.assertEqual(result["field_evidence"]["zone_units"]["status"], "UNKNOWN")
+        canonical = self.score(simple, detailed)["canonical_B"]
+        self.assertEqual(canonical["number"], "")
+        self.assertEqual(canonical["zone_building"], "a")
+        self.assertEqual(canonical["zone_units"], "3, 4")
+
+    def test_activity_zone_keeps_explicit_building_units_and_locality_conflicts(self):
+        reference = "ZA Lanzelai - BAT A - N°3 et 4 64310 ASCAIN"
+        for other, reason in (
+            ("ZA Lanzelai - BAT B - N°3 et 4 64310 ASCAIN", "CONFLIT_BATIMENT"),
+            ("ZA Lanzelai - BAT A - N°7 64310 ASCAIN", "CONFLIT_NUMEROS_LOCAUX"),
+            ("ZA Lizardia 64310 ASCAIN", "CONFLIT_ZONE_ACTIVITE"),
+            ("ZA Lanzelai 64200 BIARRITZ", "CONFLIT_CODE_POSTAL"),
+        ):
+            with self.subTest(other=other):
+                result = self.score(reference, other)
+                self.assertEqual(result["decision"], "DIFFERENTE")
+                self.assertEqual(result["decision_reason"], reason)
+
+    def test_activity_zone_uses_ban_locality_without_a_number_lookup(self):
+        matcher = AddressMatcher(APP / "model_config.json")
+        geocoder = Mock()
+        geocoder.available.return_value = True
+        geocoder.resolve_locality.return_value = Mock(
+            status="EXACT", similarity=1.0, city_norm="ascain", city_code="64065",
+        )
+        matcher.ban = matcher.resolver.geocoder = geocoder
+        result = matcher.score(
+            "Zone d'activités Lanzelai 64310 Ascain",
+            "ZA Lanzelai BAT A n°4 et 3 64310 Ascain",
+        )
+        self.assertEqual(result["decision"], "MEME_ADRESSE")
+        self.assertEqual(result["canonical_B"]["zone_units"], "3, 4")
+        self.assertEqual(geocoder.resolve_locality.call_count, 2)
+        geocoder.lookup.assert_not_called()
 
     def test_saint_canadet(self):
         r = self.score(

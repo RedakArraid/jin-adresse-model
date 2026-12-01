@@ -139,6 +139,11 @@ class AddressMatcher:
             "model_version": self.version,
         }
 
+        # A site without a street does not supply a BAN house-number query.
+        # Canonicalisation can still use the local BAN to resolve its commune.
+        if canonical_a.activity_zone and canonical_b.activity_zone:
+            return base
+
         if not use_ban or not ban_available:
             if text["decision_reason"] == "MODELE_SIMILARITE":
                 base["decision_reason"] = (

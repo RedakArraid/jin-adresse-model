@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Optional
 
 from score_address_pair_v3 import parse_address, safe_ratio, safe_token_set
+
+
+_ACTIVITY_ZONE = re.compile(
+    r"^(?:z\s*a|zoneactivite|zone d activites?)\s+"
+    r"(?P<name>[a-z0-9]+(?:\s+(?!(?:batiment|n°|numero)\b)[a-z0-9]+)*?)"
+    r"(?:\s+batiment\s+(?P<building>[a-z0-9]+))?"
+    r"(?:\s+(?:n°|numero)\s*(?P<units>\d+(?:(?:\s+et\s+|\s+)\d+)*))?$"
+)
 
 
 @dataclass
@@ -25,6 +34,9 @@ class CanonicalAddress:
     ban_id: str = ""
     longitude: Optional[float] = None
     latitude: Optional[float] = None
+    activity_zone: str = ""
+    zone_building: str = ""
+    zone_units: str = ""
 
     @property
     def city(self) -> str:
@@ -45,6 +57,8 @@ class CanonicalAddress:
 
     @property
     def address_key(self) -> str:
+        if self.activity_zone:
+            return f"za|{self.activity_zone}|{self.zone_building}|{self.zone_units}|{self.locality_key}"
         return f"{self.house_key}|{self.street_key}|{self.locality_key}"
 
     def to_dict(self) -> Dict[str, Any]:
@@ -108,6 +122,7 @@ class AddressEvidence:
     strong_location: bool = False
     exact_structure: bool = False
     summary: Dict[str, int] = field(default_factory=dict)
+    zone_fields: Dict[str, FieldEvidence] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -120,6 +135,7 @@ class AddressEvidence:
             "strong_location": self.strong_location,
             "exact_structure": self.exact_structure,
             "summary": dict(self.summary),
+            **{name: evidence.to_dict() for name, evidence in self.zone_fields.items()},
         }
 
 
@@ -143,6 +159,15 @@ class AddressResolver:
             city_canonical=parsed.get("ville_norm", ""),
             city_source=parsed.get("ville_source", ""),
         )
+        if address.postcode and not address.street_type:
+            prefix = address.normalized.partition(f" {address.postcode}")[0]
+            zone = _ACTIVITY_ZONE.fullmatch(prefix)
+            if zone and re.search(r"[a-z]", zone["name"]):
+                address.activity_zone = zone["name"]
+                address.zone_building = zone["building"] or ""
+                units = {int(unit) for unit in re.findall(r"\d+", zone["units"] or "")}
+                address.zone_units = ", ".join(str(unit) for unit in sorted(units))
+                address.number = address.number_end = address.suffix = ""
 
         if (
             use_locality_resolver
@@ -339,7 +364,12 @@ class AddressComparator:
             and city.status in exact_statuses
         )
 
-        items = [number, suffix, street_type, street_name, postcode, city]
+        zone_fields = {
+            "activity_zone": self._simple(a.activity_zone, b.activity_zone),
+            "zone_building": self._simple(a.zone_building, b.zone_building),
+            "zone_units": self._simple(a.zone_units, b.zone_units),
+        } if a.activity_zone or b.activity_zone else {}
+        items = [number, suffix, street_type, street_name, postcode, city, *zone_fields.values()]
         summary: Dict[str, int] = {}
         for item in items:
             summary[item.status] = summary.get(item.status, 0) + 1
@@ -354,4 +384,5 @@ class AddressComparator:
             strong_location=strong_location,
             exact_structure=exact_structure,
             summary=summary,
+            zone_fields=zone_fields,
         )

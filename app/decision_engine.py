@@ -58,6 +58,20 @@ class DecisionEngine:
         if evidence.city.status == "CONFLICT":
             return self._result("DIFFERENTE", "CONFLIT_COMMUNE", min(score, self._cap("CONFLIT_COMMUNE")))
 
+        zone = evidence.zone_fields
+        if zone and zone["activity_zone"].status in {"EXACT", "CONFLICT"}:
+            if evidence.postcode.status == "EXACT" and evidence.city.status in {"EXACT", "NORMALIZED_EXACT"}:
+                for field, reason in (
+                    ("activity_zone", "CONFLIT_ZONE_ACTIVITE"),
+                    ("zone_building", "CONFLIT_BATIMENT"),
+                    ("zone_units", "CONFLIT_NUMEROS_LOCAUX"),
+                ):
+                    if zone[field].status == "CONFLICT":
+                        return self._result("DIFFERENTE", reason, min(score, self._cap("CONFLIT_NOM_VOIE")))
+                return self._result(
+                    "MEME_ADRESSE", "ZONE_ACTIVITE_COMPATIBLE", max(score, self._floor("STRUCTURE_IDENTIQUE")),
+                )
+
         if evidence.street_name.status == "CONFLICT" and evidence.strong_location:
             return self._result(
                 "DIFFERENTE",
